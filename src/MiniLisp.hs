@@ -1,10 +1,10 @@
-module MiniLisp (
-    Keyword(KeywordAdd, KeywordSub, KeywordMul, KeywordDiv),
-    Ast(AstExpr, AstLiteral),
-    parse,
-    execute,
-    interpret,
-) where
+module MiniLisp
+    ( Keyword(KeywordAdd, KeywordSub, KeywordMul, KeywordDiv)
+    , Ast(AstExpr, AstLiteral)
+    , parse
+    , execute
+    , interpret
+    ) where
 
 import Control.Applicative
 import Text.Read

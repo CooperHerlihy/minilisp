@@ -91,6 +91,7 @@ executable minilisp
     -- Other library packages from which modules are imported.
     build-depends:
         base ^>=4.20.2.0,
+        haskeline ^>=0.8.2,
         minilisp
 
     -- Directories containing source files.
