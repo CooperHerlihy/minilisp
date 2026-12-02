@@ -26,10 +26,20 @@ Then, from the project root:
 
 ```sh
 cabal build
-cabal run
 ```
 
 On NixOS, `nix develop` provides the toolchain described in `flake.nix`.
+
+To run the test suite:
+
+``` sh
+cabal test
+```
+
+To run the interactive repl:
+``` sh
+cabal run
+```
 
 ## License
 

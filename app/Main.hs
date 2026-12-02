@@ -2,7 +2,19 @@ module Main (main) where
 
 import qualified MiniLisp (interpret)
 
+import System.IO
+
 main :: IO ()
-main = do
-    putStrLn $ show $ MiniLisp.interpret "(+ (- (* 15 2) 8) (* (/ 6 3) 10))"
+main = repl
+
+repl :: IO ()
+repl = do
+    putStr "minilisp> "
+    hFlush stdout
+    eof <- isEOF
+    if eof then putStrLn "Exited"
+    else do
+        command <- getLine
+        putStrLn (show (MiniLisp.interpret command))
+        repl
 
