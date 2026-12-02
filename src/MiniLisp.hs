@@ -34,11 +34,23 @@ parseNext text = parseExpr text <|> parseLiteral text
 
 parseExpr :: String -> Maybe (Ast, String)
 parseExpr ('(':rest) = do
-    (procText, argsText) <- parseSplit rest
     proc <- parseKeyword procText
     (args, restText) <- parseArgs argsText
     Just (AstExpr proc args, restText)
+    where
+    (procText, argsText) = parseSplit rest
 parseExpr _ = Nothing
+
+parseSplit :: String -> (String, String)
+parseSplit "" = ([], [])
+parseSplit (' ':rest) = ([], rest)
+parseSplit ('\n':rest) = ([], rest)
+parseSplit ('\t':rest) = ([], rest)
+parseSplit ('(':rest) = ([], '(':rest)
+parseSplit (')':rest) = ([], ')':rest)
+parseSplit (c:rest) = (c:valueText, restText)
+    where
+    (valueText, restText) = parseSplit rest
 
 parseKeyword :: String -> Maybe Keyword
 parseKeyword "+" = Just KeywordAdd
@@ -57,20 +69,10 @@ parseArgs text = do
 
 parseLiteral :: String -> Maybe (Ast, String)
 parseLiteral text = do
-    (value, rest) <- parseSplit text
     literal <- readMaybe value
     Just (AstLiteral literal, rest)
-
-parseSplit :: String -> Maybe (String, String)
-parseSplit "" = Nothing
-parseSplit (' ':rest) = Just ("", rest)
-parseSplit ('\n':rest) = Just ("", rest)
-parseSplit ('\t':rest) = Just ("", rest)
-parseSplit ('(':rest) = Just ("", '(':rest)
-parseSplit (')':rest) = Just ("", ')':rest)
-parseSplit (c:rest) = do
-    (valueText, restText) <- parseSplit rest
-    Just (c:valueText, restText)
+    where
+    (value, rest) = parseSplit text
 
 execute :: Ast -> Double
 execute (AstLiteral literal) = literal

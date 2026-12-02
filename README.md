@@ -1,4 +1,4 @@
-# minilisp
+# Mini Lisp
 
 A small Lisp interpreter written in Haskell. Supports a small Scheme-like
 dialect.
