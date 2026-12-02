@@ -1,8 +1,8 @@
 module Main (main) where
 
-import qualified MyLib (interpret)
+import qualified MiniLisp (interpret)
 
 main :: IO ()
 main = do
-    putStrLn $ show $ MyLib.interpret "(+ (- (* 15 2) 8) (* (/ 6 3) 10))"
+    putStrLn $ show $ MiniLisp.interpret "(+ (- (* 15 2) 8) (* (/ 6 3) 10))"
 

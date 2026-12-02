@@ -1,4 +1,4 @@
-module MyLib (
+module MiniLisp (
     Keyword(KeywordAdd, KeywordSub, KeywordMul, KeywordDiv),
     Ast(AstExpr, AstLiteral),
     parse,
