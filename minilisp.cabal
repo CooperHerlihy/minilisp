@@ -32,7 +32,7 @@ version:            0.1.0.0
 license:            MIT
 
 -- The file containing the license text.
-license-file:       LICENSE
+license-file:       LICENSE.md
 
 -- The package author(s).
 author:             chirpey
@@ -45,7 +45,7 @@ author:             chirpey
 build-type:         Simple
 
 -- Extra doc files to be distributed with the package, such as a CHANGELOG or a README.
-extra-doc-files:    CHANGELOG.md
+extra-doc-files:    README.md
 
 -- Extra source files to be distributed with the package, such as examples, or a tutorial module.
 -- extra-source-files:
@@ -124,4 +124,5 @@ test-suite minilisp-test
     -- Test dependencies.
     build-depends:
         base ^>=4.20.2.0,
+        hspec ^>=2.11.18,
         minilisp
