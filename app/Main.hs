@@ -1,6 +1,6 @@
 module Main (main) where
 
-import qualified MiniLisp (interpret)
+import qualified MiniLisp
 
 import System.Console.Haskeline
     ( InputT
@@ -15,28 +15,32 @@ import System.Console.Haskeline
     )
 
 main :: IO ()
-main = runInputT settings $ withInterrupt loop
+main = runInputT settings $ withInterrupt (loop MiniLisp.contextNew)
   where
     settings = defaultSettings { historyFile = Just ".minilisp_history" }
 
-loop :: InputT IO ()
-loop = handleInterrupt (outputStrLn "" >> loop) $ do
+loop :: MiniLisp.Context -> InputT IO ()
+loop context = handleInterrupt (outputStrLn "" >> loop context) $ do
     minput <- getInputLine "minilisp> "
     case minput of
         Nothing -> pure ()
         Just line -> case words line of
-            [] -> loop
-            ("help":_) -> outputStr helpText >> loop
-            ("quit":_) -> pure ()
-            _ -> do
-                case MiniLisp.interpret line of
-                    Just value -> outputStrLn (show value)
-                    Nothing -> outputStrLn "Could not parse input"
-                loop
+            [] -> loop context
+            (":help":_) -> outputStr helpText >> loop context
+            (":quit":_) -> pure ()
+            (":clear":_) -> loop MiniLisp.contextNew
+            _ -> case MiniLisp.interpret context line of
+                Just (newContext, value) -> do
+                    outputStrLn (show value)
+                    loop newContext
+                Nothing -> do
+                    outputStrLn "Could not parse input"
+                    loop context
 
 helpText :: String
 helpText = unlines
     [ "Commands:"
-    , "  help   show this message"
-    , "  quit   exit the REPL"
+    , "  :help   show this message"
+    , "  :quit   exit the REPL"
+    , "  :clear  clear the current context"
     ]

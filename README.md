@@ -1,7 +1,7 @@
 # Mini Lisp
 
-A small Lisp interpreter written in Haskell. Supports a small Scheme-like
-dialect.
+A small Lisp interpreter written in Haskell. Supports a small custom dialect for
+simplicity.
 
 ## Examples
 
