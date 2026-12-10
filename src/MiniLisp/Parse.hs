@@ -3,7 +3,7 @@ module MiniLisp.Parse
     , parse
     ) where
 
-import Control.Applicative
+import Control.Applicative ((<|>))
 import Text.Read
 
 data Ast =
@@ -14,16 +14,21 @@ data Ast =
     AstDiv [Ast] |
     AstLiteral Double |
     AstName String
+    deriving (Eq, Show)
+
+skipSpace :: String -> String
+skipSpace (' ':rest) = skipSpace rest
+skipSpace ('\n':rest) = skipSpace rest
+skipSpace ('\t':rest) = skipSpace rest
+skipSpace other = other
 
 parse :: String -> Maybe [Ast]
-parse "" = Just []
-parse (' ':rest) = parse rest
-parse ('\n':rest) = parse rest
-parse ('\t':rest) = parse rest
-parse text = do
-    (firstAst, restText) <- parseNext text
-    restAst <- parse restText
-    Just (firstAst:restAst)
+parse text = case skipSpace text of
+    "" -> Just []
+    rest -> do
+        (firstAst, restText) <- parseNext rest
+        restAst <- parse restText
+        Just (firstAst:restAst)
 
 parseNext :: String -> Maybe (Ast, String)
 parseNext text =
@@ -32,118 +37,93 @@ parseNext text =
     parseName text
 
 parseFunction :: String -> Maybe (Ast, String)
-parseFunction (' ':rest) = parseFunction rest
-parseFunction ('\n':rest) = parseFunction rest
-parseFunction ('\t':rest) = parseFunction rest
-parseFunction ('(':rest) =
-    parseDefvar rest <|>
-    parseAdd rest <|>
-    parseSub rest <|>
-    parseMul rest <|>
-    parseDiv rest
-parseFunction _ = Nothing
+parseFunction text = case skipSpace text of
+    ('(':rest) -> 
+        parseDefvar rest <|>
+        parseAdd rest <|>
+        parseSub rest <|>
+        parseMul rest <|>
+        parseDiv rest
+    _ -> Nothing
 
 parseDefvar :: String -> Maybe (Ast, String)
-parseDefvar (' ':rest) = parseDefvar rest
-parseDefvar ('\n':rest) = parseDefvar rest
-parseDefvar ('\t':rest) = parseDefvar rest
-parseDefvar ('d':'e':'f':'v':'a':'r':rest) = do
-    (name, valText) <- parseWord rest
-    (value, endText) <- parseNext valText
-    restText <- parseEnd endText
-    Just (AstDefvar name value, restText)
-parseDefvar _ = Nothing
+parseDefvar text = case skipSpace text of
+    ('d':'e':'f':'v':'a':'r':rest) -> do
+        (name, valText) <- parseWord rest
+        (value, endText) <- parseNext valText
+        restText <- parseEnd endText
+        Just (AstDefvar name value, restText)
+    _ -> Nothing
 
 parseAdd :: String -> Maybe (Ast, String)
-parseAdd (' ':rest) = parseAdd rest
-parseAdd ('\n':rest) = parseAdd rest
-parseAdd ('\t':rest) = parseAdd rest
-parseAdd ('+':rest) = do
-    (args, restText) <- parseArgs rest
-    Just (AstAdd args, restText)
-parseAdd _ = Nothing
+parseAdd text = case skipSpace text of
+    ('+':rest) -> do
+        (args, restText) <- parseArgs rest
+        Just (AstAdd args, restText)
+    _ -> Nothing
 
 parseSub :: String -> Maybe (Ast, String)
-parseSub (' ':rest) = parseSub rest
-parseSub ('\n':rest) = parseSub rest
-parseSub ('\t':rest) = parseSub rest
-parseSub ('-':rest) = do
-    (args, restText) <- parseArgs rest
-    Just (AstSub args, restText)
-parseSub _ = Nothing
+parseSub text = case skipSpace text of
+    ('-':rest) -> do
+        (args, restText) <- parseArgs rest
+        Just (AstSub args, restText)
+    _ -> Nothing
 
 parseMul :: String -> Maybe (Ast, String)
-parseMul (' ':rest) = parseMul rest
-parseMul ('\n':rest) = parseMul rest
-parseMul ('\t':rest) = parseMul rest
-parseMul ('*':rest) = do
-    (args, restText) <- parseArgs rest
-    Just (AstMul args, restText)
-parseMul _ = Nothing
+parseMul text = case skipSpace text of
+    ('*':rest) -> do
+        (args, restText) <- parseArgs rest
+        Just (AstMul args, restText)
+    _ -> Nothing
 
 parseDiv :: String -> Maybe (Ast, String)
-parseDiv (' ':rest) = parseDiv rest
-parseDiv ('\n':rest) = parseDiv rest
-parseDiv ('\t':rest) = parseDiv rest
-parseDiv ('/':rest) = do
-    (args, restText) <- parseArgs rest
-    Just (AstDiv args, restText)
-parseDiv _ = Nothing
+parseDiv text = case skipSpace text of
+    ('/':rest) -> do
+        (args, restText) <- parseArgs rest
+        Just (AstDiv args, restText)
+    _ -> Nothing
 
 parseArgs :: String -> Maybe ([Ast], String)
-parseArgs "" = Nothing
-parseArgs (' ':rest) = parseArgs rest
-parseArgs ('\n':rest) = parseArgs rest
-parseArgs ('\t':rest) = parseArgs rest
-parseArgs (')':rest) = Just ([], rest)
-parseArgs text = do
-    (firstArg, restAstsText) <- parseNext text
-    (restArgs, restText) <- parseArgs restAstsText
-    Just (firstArg:restArgs, restText)
+parseArgs text = case skipSpace text of
+    "" -> Nothing
+    (')':rest) -> Just ([], rest)
+    rest -> do
+        (firstArg, restArgsText) <- parseNext rest
+        (restArgs, restText) <- parseArgs restArgsText
+        Just (firstArg:restArgs, restText)
 
 parseEnd :: String -> Maybe (String)
-parseEnd (' ':rest) = parseEnd rest
-parseEnd ('\n':rest) = parseEnd rest
-parseEnd ('\t':rest) = parseEnd rest
-parseEnd (')':rest) = Just rest
-parseEnd _ = Nothing
+parseEnd text = case skipSpace text of
+    (')':rest) -> Just rest
+    _ -> Nothing
 
 parseLiteral :: String -> Maybe (Ast, String)
-parseLiteral "" = Nothing
-parseLiteral (' ':rest) = parseLiteral rest
-parseLiteral ('\n':rest) = parseLiteral rest
-parseLiteral ('\t':rest) = parseLiteral rest
-parseLiteral text = do
-    (value, rest) <- parseWord text
-    literal <- readMaybe value
-    Just (AstLiteral literal, rest)
+parseLiteral text = case skipSpace text of
+    "" -> Nothing
+    rest -> do
+        (value, restText) <- parseWord rest
+        literal <- readMaybe value
+        Just (AstLiteral literal, restText)
 
 parseName :: String -> Maybe (Ast, String)
-parseName (' ':rest) = parseName rest
-parseName ('\n':rest) = parseName rest
-parseName ('\t':rest) = parseName rest
 parseName text = do
     (name, rest) <- parseWord text
-    if name == ""
-        then Nothing
-        else Just (AstName name, rest)
+    Just (AstName name, rest)
 
 parseWord :: String -> Maybe (String, String)
-parseWord "" = Nothing
-parseWord ('(':_) = Nothing
-parseWord (')':_) = Nothing
-parseWord (' ':rest) = parseWord rest
-parseWord ('\n':rest) = parseWord rest
-parseWord ('\t':rest) = parseWord rest
-parseWord text = parseWordEnd text
+parseWord text = case skipSpace text of
+    "" -> Nothing
+    ('(':_) -> Nothing
+    (')':_) -> Nothing
+    rest -> parseWordEnd rest
 
 parseWordEnd :: String -> Maybe (String, String)
-parseWordEnd text@("") = Just ("", text)
-parseWordEnd text@('(':_) = Just ("", text)
-parseWordEnd text@(')':_) = Just ("", text)
+parseWordEnd "" = Just ("", "")
 parseWordEnd text@(' ':_) = Just ("", text)
 parseWordEnd text@('\n':_) = Just ("", text)
 parseWordEnd text@('\t':_) = Just ("", text)
+parseWordEnd text@('(':_) = Just ("", text)
+parseWordEnd text@(')':_) = Just ("", text)
 parseWordEnd (first:rest) = do
     (wordRest, textRest) <- parseWordEnd rest
     Just (first:wordRest, textRest)

@@ -29,29 +29,61 @@ execute context (AstDefvar name valueAst) = do
     (newContext, value) <- execute context valueAst
     Just (contextAdd name value newContext, value)
 
-execute context (AstAdd []) = Just (context, 0)
-execute context (AstAdd (firstArg:restArgs)) = do
+execute context (AstAdd []) = do
+    Just (context, 0)
+execute context (AstAdd (onlyArg:[])) = do
+    (newContext, val) <- execute context onlyArg
+    Just (newContext, val)
+execute context (AstAdd (firstArg:secondArg:[])) = do
     (firstContext, firstVal) <- execute context firstArg
-    (restContext, restVal) <- execute firstContext (AstAdd restArgs)
-    Just (restContext, firstVal + restVal)
+    (secondContext, secondVal) <- execute firstContext secondArg
+    Just (secondContext, firstVal + secondVal)
+execute context (AstAdd (firstArg:secondArg:restArgs)) = do
+    (firstContext, firstVal) <- execute context firstArg
+    (secondContext, secondVal) <- execute firstContext secondArg
+    execute secondContext (AstAdd ((AstLiteral (firstVal + secondVal)):restArgs))
 
-execute context (AstSub []) = Just (context, 0)
-execute context (AstSub (firstArg:restArgs)) = do
+execute context (AstSub []) = do
+    Just (context, 0)
+execute context (AstSub (onlyArg:[])) = do
+    (newContext, val) <- execute context onlyArg
+    Just (newContext, val)
+execute context (AstSub (firstArg:secondArg:[])) = do
     (firstContext, firstVal) <- execute context firstArg
-    (restContext, restVal) <- execute firstContext (AstSub restArgs)
-    Just (restContext, firstVal - restVal)
+    (secondContext, secondVal) <- execute firstContext secondArg
+    Just (secondContext, firstVal - secondVal)
+execute context (AstSub (firstArg:secondArg:restArgs)) = do
+    (firstContext, firstVal) <- execute context firstArg
+    (secondContext, secondVal) <- execute firstContext secondArg
+    execute secondContext (AstSub ((AstLiteral (firstVal - secondVal)):restArgs))
 
-execute context (AstMul []) = Just (context, 1)
-execute context (AstMul (firstArg:restArgs)) = do
+execute context (AstMul []) = do
+    Just (context, 1)
+execute context (AstMul (onlyArg:[])) = do
+    (newContext, val) <- execute context onlyArg
+    Just (newContext, val)
+execute context (AstMul (firstArg:secondArg:[])) = do
     (firstContext, firstVal) <- execute context firstArg
-    (restContext, restVal) <- execute firstContext (AstMul restArgs)
-    Just (restContext, firstVal * restVal)
+    (secondContext, secondVal) <- execute firstContext secondArg
+    Just (secondContext, firstVal * secondVal)
+execute context (AstMul (firstArg:secondArg:restArgs)) = do
+    (firstContext, firstVal) <- execute context firstArg
+    (secondContext, secondVal) <- execute firstContext secondArg
+    execute secondContext (AstMul ((AstLiteral (firstVal * secondVal)):restArgs))
 
-execute context (AstDiv []) = Just (context, 1)
-execute context (AstDiv (firstArg:restArgs)) = do
+execute context (AstDiv []) = do
+    Just (context, 1)
+execute context (AstDiv (onlyArg:[])) = do
+    (newContext, val) <- execute context onlyArg
+    Just (newContext, val)
+execute context (AstDiv (firstArg:secondArg:[])) = do
     (firstContext, firstVal) <- execute context firstArg
-    (restContext, restVal) <- execute firstContext (AstDiv restArgs)
-    Just (restContext, firstVal / restVal)
+    (secondContext, secondVal) <- execute firstContext secondArg
+    Just (secondContext, firstVal / secondVal)
+execute context (AstDiv (firstArg:secondArg:restArgs)) = do
+    (firstContext, firstVal) <- execute context firstArg
+    (secondContext, secondVal) <- execute firstContext secondArg
+    execute secondContext (AstDiv ((AstLiteral (firstVal / secondVal)):restArgs))
 
 execute context (AstName name) = do
     value <- contextGet name context

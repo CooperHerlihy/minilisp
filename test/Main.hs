@@ -3,22 +3,8 @@ module Main (main) where
 import qualified MiniLisp
 import Test.Hspec (Spec, describe, hspec, it, shouldBe)
 
--- Ast has no Eq/Show instance, so render it into a comparable parse tests.
-astShape :: MiniLisp.Ast -> String
-astShape ast = case ast of
-    MiniLisp.AstLiteral n -> show n
-    MiniLisp.AstName name -> "name:" ++ name
-    MiniLisp.AstDefvar name expr -> "defvar:" ++ name ++ "(" ++ astShape expr ++ ")"
-    MiniLisp.AstAdd args -> "add(" ++ argsShape args ++ ")"
-    MiniLisp.AstSub args -> "sub(" ++ argsShape args ++ ")"
-    MiniLisp.AstMul args -> "mul(" ++ argsShape args ++ ")"
-    MiniLisp.AstDiv args -> "div(" ++ argsShape args ++ ")"
-
-argsShape :: [MiniLisp.Ast] -> String
-argsShape = unwords . map astShape
-
 parsed :: String -> Maybe [String]
-parsed = fmap (map astShape) . MiniLisp.parse
+parsed = fmap (map show) . MiniLisp.parse
 
 value :: Maybe (MiniLisp.Context, Double) -> Maybe Double
 value = fmap snd
@@ -33,34 +19,34 @@ parseSpec = describe "parse" $ do
     it "ignores whitespace only input" $
         parsed " \t\n " `shouldBe` Just []
     it "parses a literal" $
-        parsed "3" `shouldBe` Just ["3.0"]
+        parsed "3" `shouldBe` Just ["AstLiteral 3.0"]
     it "parses a decimal literal" $
-        parsed "2.5" `shouldBe` Just ["2.5"]
+        parsed "2.5" `shouldBe` Just ["AstLiteral 2.5"]
     it "parses a negative literal" $
-        parsed "-3" `shouldBe` Just ["-3.0"]
+        parsed "-3" `shouldBe` Just ["AstLiteral (-3.0)"]
     it "parses a name" $
-        parsed "foo" `shouldBe` Just ["name:foo"]
+        parsed "foo" `shouldBe` Just ["AstName \"foo\""]
     it "parses defvar" $
-        parsed "(defvar x 5)" `shouldBe` Just ["defvar:x(5.0)"]
+        parsed "(defvar x 5)" `shouldBe` Just ["AstDefvar \"x\" (AstLiteral 5.0)"]
     it "parses defvar with a name as its value" $
-        parsed "(defvar y x)" `shouldBe` Just ["defvar:y(name:x)"]
+        parsed "(defvar y x)" `shouldBe` Just ["AstDefvar \"y\" (AstName \"x\")"]
     it "parses add" $
-        parsed "(+ 1 2)" `shouldBe` Just ["add(1.0 2.0)"]
+        parsed "(+ 1 2)" `shouldBe` Just ["AstAdd [AstLiteral 1.0,AstLiteral 2.0]"]
     it "parses sub, mul and div" $ do
-        parsed "(- 10 3)" `shouldBe` Just ["sub(10.0 3.0)"]
-        parsed "(* 2 3)" `shouldBe` Just ["mul(2.0 3.0)"]
-        parsed "(/ 8 2)" `shouldBe` Just ["div(8.0 2.0)"]
+        parsed "(- 10 3)" `shouldBe` Just ["AstSub [AstLiteral 10.0,AstLiteral 3.0]"]
+        parsed "(* 2 3)" `shouldBe` Just ["AstMul [AstLiteral 2.0,AstLiteral 3.0]"]
+        parsed "(/ 8 2)" `shouldBe` Just ["AstDiv [AstLiteral 8.0,AstLiteral 2.0]"]
     it "parses functions with no arguments" $ do
-        parsed "(+)" `shouldBe` Just ["add()"]
-        parsed "(-)" `shouldBe` Just ["sub()"]
-        parsed "(*)" `shouldBe` Just ["mul()"]
-        parsed "(/)" `shouldBe` Just ["div()"]
+        parsed "(+)" `shouldBe` Just ["AstAdd []"]
+        parsed "(-)" `shouldBe` Just ["AstSub []"]
+        parsed "(*)" `shouldBe` Just ["AstMul []"]
+        parsed "(/)" `shouldBe` Just ["AstDiv []"]
     it "parses nested expressions" $
-        parsed "(+ 1 (* 2 3))" `shouldBe` Just ["add(1.0 mul(2.0 3.0))"]
+        parsed "(+ 1 (* 2 3))" `shouldBe` Just ["AstAdd [AstLiteral 1.0,AstMul [AstLiteral 2.0,AstLiteral 3.0]]"]
     it "parses multiple expressions" $
-        parsed "1 2" `shouldBe` Just ["1.0", "2.0"]
+        parsed "1 2" `shouldBe` Just ["AstLiteral 1.0", "AstLiteral 2.0"]
     it "ignores extra whitespace" $
-        parsed "( + 1   2 )" `shouldBe` Just ["add(1.0 2.0)"]
+        parsed "( + 1   2 )" `shouldBe` Just ["AstAdd [AstLiteral 1.0,AstLiteral 2.0]"]
     it "rejects unbalanced parentheses" $
         parsed "(+ 1" `shouldBe` Nothing
     it "rejects a stray closing parenthesis" $
@@ -103,6 +89,9 @@ executeSpec = describe "MiniLisp.execute" $ do
         value (MiniLisp.execute MiniLisp.contextNew (MiniLisp.AstAdd [])) `shouldBe` Just 0
     it "subtracts its arguments" $
         value (MiniLisp.execute MiniLisp.contextNew (MiniLisp.AstSub [MiniLisp.AstLiteral 10, MiniLisp.AstLiteral 3])) `shouldBe` Just 7
+    it "subtracts three or more arguments from left to right" $ do
+        value (MiniLisp.execute MiniLisp.contextNew (MiniLisp.AstSub [MiniLisp.AstLiteral 10, MiniLisp.AstLiteral 3, MiniLisp.AstLiteral 2])) `shouldBe` Just 5
+        value (MiniLisp.execute MiniLisp.contextNew (MiniLisp.AstSub [MiniLisp.AstLiteral 100, MiniLisp.AstLiteral 10, MiniLisp.AstLiteral 5, MiniLisp.AstLiteral 2])) `shouldBe` Just 83
     it "returns 0 for an empty subtraction" $
         value (MiniLisp.execute MiniLisp.contextNew (MiniLisp.AstSub [])) `shouldBe` Just 0
     it "multiplies its arguments" $
@@ -113,6 +102,9 @@ executeSpec = describe "MiniLisp.execute" $ do
         value (MiniLisp.execute MiniLisp.contextNew (MiniLisp.AstMul [MiniLisp.AstLiteral 5])) `shouldBe` Just 5
     it "divides its arguments" $
         value (MiniLisp.execute MiniLisp.contextNew (MiniLisp.AstDiv [MiniLisp.AstLiteral 8, MiniLisp.AstLiteral 2])) `shouldBe` Just 4
+    it "divides three or more arguments from left to right" $ do
+        value (MiniLisp.execute MiniLisp.contextNew (MiniLisp.AstDiv [MiniLisp.AstLiteral 8, MiniLisp.AstLiteral 2, MiniLisp.AstLiteral 2])) `shouldBe` Just 2
+        value (MiniLisp.execute MiniLisp.contextNew (MiniLisp.AstDiv [MiniLisp.AstLiteral 96, MiniLisp.AstLiteral 2, MiniLisp.AstLiteral 2, MiniLisp.AstLiteral 2])) `shouldBe` Just 12
     it "returns the identity for an empty division" $
         value (MiniLisp.execute MiniLisp.contextNew (MiniLisp.AstDiv [])) `shouldBe` Just 1
     it "handles a single division argument" $
@@ -127,6 +119,15 @@ executeSpec = describe "MiniLisp.execute" $ do
         value (MiniLisp.execute MiniLisp.contextNew (MiniLisp.AstDefvar "x" (MiniLisp.AstName "missing"))) `shouldBe` Nothing
     it "threads bindings through nested execution" $
         value (MiniLisp.execute MiniLisp.contextNew (MiniLisp.AstAdd [MiniLisp.AstDefvar "x" (MiniLisp.AstLiteral 2), MiniLisp.AstName "x"])) `shouldBe` Just 4
+    it "threads bindings through left-associated arguments" $ do
+        let result = MiniLisp.execute MiniLisp.contextNew
+                (MiniLisp.AstSub
+                    [ MiniLisp.AstDefvar "x" (MiniLisp.AstLiteral 10)
+                    , MiniLisp.AstName "x"
+                    , MiniLisp.AstName "x"
+                    ])
+        value result `shouldBe` Just (-10)
+        bound "x" result `shouldBe` Just 10
     it "propagates failure from an argument" $
         value (MiniLisp.execute MiniLisp.contextNew (MiniLisp.AstAdd [MiniLisp.AstLiteral 1, MiniLisp.AstName "missing"])) `shouldBe` Nothing
     it "leaves the input context unchanged" $ do
@@ -162,6 +163,10 @@ interpretSpec = describe "MiniLisp.interpret" $ do
         value (MiniLisp.interpret MiniLisp.contextNew "(* 2 3 4)") `shouldBe` Just 24
     it "evaluates division" $
         value (MiniLisp.interpret MiniLisp.contextNew "(/ 8 2)") `shouldBe` Just 4
+    it "evaluates multi-argument operators from left to right" $ do
+        value (MiniLisp.interpret MiniLisp.contextNew "(- 10 3 2)") `shouldBe` Just 5
+        value (MiniLisp.interpret MiniLisp.contextNew "(/ 8 2 2)") `shouldBe` Just 2
+        value (MiniLisp.interpret MiniLisp.contextNew "(* (- 20 5 3) (/ 16 2 2))") `shouldBe` Just 48
     it "evaluates nested expressions" $ do
         value (MiniLisp.interpret MiniLisp.contextNew "(* (- 15 8) (/ 6 3))") `shouldBe` Just 14
         value (MiniLisp.interpret MiniLisp.contextNew "(+ (- (* 15 2) 8) (* (/ 6 3) 10))") `shouldBe` Just 42
