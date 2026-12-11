@@ -3,8 +3,9 @@ module MiniLisp.Parse
     , parse
     ) where
 
-import Control.Applicative ((<|>))
-import Text.Read
+import Data.Function ((&))
+import Data.Char (isSpace)
+import Text.Read (readMaybe)
 
 data Ast =
     AstDefvar String Ast |
@@ -16,114 +17,134 @@ data Ast =
     AstName String
     deriving (Eq, Show)
 
-skipSpace :: String -> String
-skipSpace (' ':rest) = skipSpace rest
-skipSpace ('\n':rest) = skipSpace rest
-skipSpace ('\t':rest) = skipSpace rest
-skipSpace other = other
+data ParseData a = ParseErr | ParseOk a String
 
 parse :: String -> Maybe [Ast]
-parse text = case skipSpace text of
-    "" -> Just []
-    rest -> do
-        (firstAst, restText) <- parseNext rest
-        restAst <- parse restText
-        Just (firstAst:restAst)
+parse text = case parseInternal text of
+    ParseErr -> Nothing
+    ParseOk asts _ -> Just asts
+    where
+    parseInternal = parseMany parseExpr
+                  & parseExpect parseSpaces
+                  & parseExpect parseEof
 
-parseNext :: String -> Maybe (Ast, String)
-parseNext text =
-    parseFunction text <|>
-    parseLiteral text <|>
-    parseName text
+parseExpr :: Parser Ast
+parseExpr = parseFunction
+  & parseOr parseLiteral
+  & parseOr parseName
 
-parseFunction :: String -> Maybe (Ast, String)
-parseFunction text = case skipSpace text of
-    ('(':rest) -> 
-        parseDefvar rest <|>
-        parseAdd rest <|>
-        parseSub rest <|>
-        parseMul rest <|>
-        parseDiv rest
-    _ -> Nothing
+parseWord :: Parser String
+parseWord = parseSpaces
+          & parseThen (parseMany (parseChar (\c -> not (isSpace c) && c /= '(' && c /= ')')))
 
-parseDefvar :: String -> Maybe (Ast, String)
-parseDefvar text = case skipSpace text of
-    ('d':'e':'f':'v':'a':'r':rest) -> do
-        (name, valText) <- parseWord rest
-        (value, endText) <- parseNext valText
-        restText <- parseEnd endText
-        Just (AstDefvar name value, restText)
-    _ -> Nothing
+parseFunction :: Parser Ast
+parseFunction = parseSpaces
+      & parseExpect (parseMatch "(")
+      & parseThen (parseDefvar
+         & parseOr parseAdd
+         & parseOr parseSub
+         & parseOr parseMul
+         & parseOr parseDiv)
+      & parseExpect parseSpaces
+      & parseExpect (parseMatch ")")
 
-parseAdd :: String -> Maybe (Ast, String)
-parseAdd text = case skipSpace text of
-    ('+':rest) -> do
-        (args, restText) <- parseArgs rest
-        Just (AstAdd args, restText)
-    _ -> Nothing
+parseDefvar :: Parser Ast
+parseDefvar = parseSpaces
+            & parseThen (parseMatch "defvar")
+            & parseThen (parseWord & parseAnd parseExpr)
+            & parseMap (\(name, ast) -> AstDefvar name ast)
 
-parseSub :: String -> Maybe (Ast, String)
-parseSub text = case skipSpace text of
-    ('-':rest) -> do
-        (args, restText) <- parseArgs rest
-        Just (AstSub args, restText)
-    _ -> Nothing
+parseAdd :: Parser Ast
+parseAdd = parseSpaces
+         & parseThen (parseMatch "+")
+         & parseThen (parseMany parseExpr)
+         & parseMap (\asts -> AstAdd asts)
 
-parseMul :: String -> Maybe (Ast, String)
-parseMul text = case skipSpace text of
-    ('*':rest) -> do
-        (args, restText) <- parseArgs rest
-        Just (AstMul args, restText)
-    _ -> Nothing
+parseSub :: Parser Ast
+parseSub = parseSpaces
+         & parseThen (parseMatch "-")
+         & parseThen (parseMany parseExpr)
+         & parseMap (\asts -> AstSub asts)
 
-parseDiv :: String -> Maybe (Ast, String)
-parseDiv text = case skipSpace text of
-    ('/':rest) -> do
-        (args, restText) <- parseArgs rest
-        Just (AstDiv args, restText)
-    _ -> Nothing
+parseMul :: Parser Ast
+parseMul = parseSpaces
+         & parseThen (parseMatch "*")
+         & parseThen (parseMany parseExpr)
+         & parseMap (\asts -> AstMul asts)
 
-parseArgs :: String -> Maybe ([Ast], String)
-parseArgs text = case skipSpace text of
-    "" -> Nothing
-    (')':rest) -> Just ([], rest)
-    rest -> do
-        (firstArg, restArgsText) <- parseNext rest
-        (restArgs, restText) <- parseArgs restArgsText
-        Just (firstArg:restArgs, restText)
+parseDiv :: Parser Ast
+parseDiv = parseSpaces
+         & parseThen (parseMatch "/")
+         & parseThen (parseMany parseExpr)
+         & parseMap (\asts -> AstDiv asts)
 
-parseEnd :: String -> Maybe (String)
-parseEnd text = case skipSpace text of
-    (')':rest) -> Just rest
-    _ -> Nothing
+parseLiteral :: Parser Ast
+parseLiteral = parseSpaces
+             & parseThen parseWord
+             & parseMapMaybe (\str -> readMaybe str)
+             & parseMap (\val -> AstLiteral val)
 
-parseLiteral :: String -> Maybe (Ast, String)
-parseLiteral text = case skipSpace text of
-    "" -> Nothing
-    rest -> do
-        (value, restText) <- parseWord rest
-        literal <- readMaybe value
-        Just (AstLiteral literal, restText)
+parseName :: Parser Ast
+parseName = parseWord
+          & parseMapMaybe (\name -> if name == "" then Nothing else Just (AstName name))
 
-parseName :: String -> Maybe (Ast, String)
-parseName text = do
-    (name, rest) <- parseWord text
-    Just (AstName name, rest)
+type Parser a = String -> ParseData a
 
-parseWord :: String -> Maybe (String, String)
-parseWord text = case skipSpace text of
-    "" -> Nothing
-    ('(':_) -> Nothing
-    (')':_) -> Nothing
-    rest -> parseWordEnd rest
+parseMap :: (a -> b) -> Parser a -> Parser b
+parseMap f p text = case p text of
+    ParseOk val rest -> ParseOk (f val) rest
+    ParseErr -> ParseErr
 
-parseWordEnd :: String -> Maybe (String, String)
-parseWordEnd "" = Just ("", "")
-parseWordEnd text@(' ':_) = Just ("", text)
-parseWordEnd text@('\n':_) = Just ("", text)
-parseWordEnd text@('\t':_) = Just ("", text)
-parseWordEnd text@('(':_) = Just ("", text)
-parseWordEnd text@(')':_) = Just ("", text)
-parseWordEnd (first:rest) = do
-    (wordRest, textRest) <- parseWordEnd rest
-    Just (first:wordRest, textRest)
+parseMapMaybe :: (a -> Maybe b) -> Parser a -> Parser b
+parseMapMaybe f p text = case p text of
+    ParseOk val rest -> case f val of
+        Just ret -> ParseOk ret rest
+        Nothing -> ParseErr
+    ParseErr -> ParseErr
+
+parseThen :: Parser b -> Parser a -> Parser b
+parseThen next first text = case first text of
+    ParseOk _ firstText -> next firstText
+    ParseErr -> ParseErr
+
+parseExpect :: Parser b -> Parser a -> Parser a
+parseExpect next first text = case first text of
+    ParseOk val firstText -> parseMap (\_ -> val) next firstText
+    ParseErr -> ParseErr
+
+parseAnd :: Parser b -> Parser a -> Parser (a, b)
+parseAnd second first text = case first text of
+    ParseOk firstVal firstText -> parseMap (\secondVal -> (firstVal, secondVal)) second firstText
+    ParseErr -> ParseErr
+
+parseOr :: Parser a -> Parser a -> Parser a
+parseOr next first text = case first text of
+    ParseOk a rest -> ParseOk a rest
+    ParseErr -> next text
+
+parseMany :: Parser a -> Parser [a]
+parseMany p text = case p text of
+    ParseOk first restText -> parseMap (\rest -> first:rest) (parseMany p) restText
+    ParseErr -> ParseOk [] text
+
+parseEof :: Parser ()
+parseEof text = case text of
+    "" -> ParseOk () ""
+    _ -> ParseErr
+
+parseSpaces :: Parser ()
+parseSpaces text = ParseOk () (dropWhile isSpace text)
+
+parseChar :: (Char -> Bool) -> Parser Char
+parseChar f text = case text of
+    "" -> ParseErr
+    c:rest
+        | f c -> ParseOk c rest
+        | otherwise -> ParseErr
+
+parseMatch :: String -> Parser String
+parseMatch match@(firstMatch:restMatch) (firstChar:restChars)
+    | firstChar == firstMatch = parseMap (\_ -> match) (parseMatch restMatch) restChars
+    | otherwise = ParseErr
+parseMatch "" rest = ParseOk "" rest
+parseMatch _ "" = ParseErr
