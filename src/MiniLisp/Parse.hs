@@ -1,9 +1,7 @@
-module MiniLisp.Parse
-    ( Ast(AstDefvar, AstAdd, AstSub, AstMul, AstDiv, AstName, AstLiteral)
-    , parse
-    ) where
+module MiniLisp.Parse (Ast(..), parse) where
 
-import Data.Function ((&))
+import Control.Applicative
+import Data.List (stripPrefix)
 import Data.Char (isSpace)
 import Text.Read (readMaybe)
 
@@ -17,134 +15,87 @@ data Ast =
     AstName String
     deriving (Eq, Show)
 
-data ParseData a = ParseErr | ParseOk a String
+data ParseResult a = ParseErr | ParseOk a String
 
-parse :: String -> Maybe [Ast]
-parse text = case parseInternal text of
-    ParseErr -> Nothing
-    ParseOk asts _ -> Just asts
-    where
-    parseInternal = parseMany parseExpr
-                  & parseExpect parseSpaces
-                  & parseExpect parseEof
+newtype Parser a = Parser { runParser :: String -> ParseResult a }
 
-parseExpr :: Parser Ast
-parseExpr = parseFunction
-  & parseOr parseLiteral
-  & parseOr parseName
+instance Monad Parser where
+    p >>= f = Parser $ \text -> case runParser p text of
+        ParseOk val rest -> runParser (f val) rest
+        ParseErr -> ParseErr
 
-parseWord :: Parser String
-parseWord = parseSpaces
-          & parseThen (parseMany (parseChar (\c -> not (isSpace c) && c /= '(' && c /= ')')))
+instance Functor Parser where
+    fmap f p = p >>= (\val -> Parser $ ParseOk (f val))
 
-parseFunction :: Parser Ast
-parseFunction = parseSpaces
-      & parseExpect (parseMatch "(")
-      & parseThen (parseDefvar
-         & parseOr parseAdd
-         & parseOr parseSub
-         & parseOr parseMul
-         & parseOr parseDiv)
-      & parseExpect parseSpaces
-      & parseExpect (parseMatch ")")
+instance Applicative Parser where
+    pure val = Parser $ \text -> ParseOk val text
+    pf <*> pval = pf >>= (\f -> pval >>= (\val -> Parser $ ParseOk (f val)))
 
-parseDefvar :: Parser Ast
-parseDefvar = parseSpaces
-            & parseThen (parseMatch "defvar")
-            & parseThen (parseWord & parseAnd parseExpr)
-            & parseMap (\(name, ast) -> AstDefvar name ast)
-
-parseAdd :: Parser Ast
-parseAdd = parseSpaces
-         & parseThen (parseMatch "+")
-         & parseThen (parseMany parseExpr)
-         & parseMap (\asts -> AstAdd asts)
-
-parseSub :: Parser Ast
-parseSub = parseSpaces
-         & parseThen (parseMatch "-")
-         & parseThen (parseMany parseExpr)
-         & parseMap (\asts -> AstSub asts)
-
-parseMul :: Parser Ast
-parseMul = parseSpaces
-         & parseThen (parseMatch "*")
-         & parseThen (parseMany parseExpr)
-         & parseMap (\asts -> AstMul asts)
-
-parseDiv :: Parser Ast
-parseDiv = parseSpaces
-         & parseThen (parseMatch "/")
-         & parseThen (parseMany parseExpr)
-         & parseMap (\asts -> AstDiv asts)
-
-parseLiteral :: Parser Ast
-parseLiteral = parseSpaces
-             & parseThen parseWord
-             & parseMapMaybe (\str -> readMaybe str)
-             & parseMap (\val -> AstLiteral val)
-
-parseName :: Parser Ast
-parseName = parseWord
-          & parseMapMaybe (\name -> if name == "" then Nothing else Just (AstName name))
-
-type Parser a = String -> ParseData a
-
-parseMap :: (a -> b) -> Parser a -> Parser b
-parseMap f p text = case p text of
-    ParseOk val rest -> ParseOk (f val) rest
-    ParseErr -> ParseErr
-
-parseMapMaybe :: (a -> Maybe b) -> Parser a -> Parser b
-parseMapMaybe f p text = case p text of
-    ParseOk val rest -> case f val of
-        Just ret -> ParseOk ret rest
-        Nothing -> ParseErr
-    ParseErr -> ParseErr
-
-parseThen :: Parser b -> Parser a -> Parser b
-parseThen next first text = case first text of
-    ParseOk _ firstText -> next firstText
-    ParseErr -> ParseErr
-
-parseExpect :: Parser b -> Parser a -> Parser a
-parseExpect next first text = case first text of
-    ParseOk val firstText -> parseMap (\_ -> val) next firstText
-    ParseErr -> ParseErr
-
-parseAnd :: Parser b -> Parser a -> Parser (a, b)
-parseAnd second first text = case first text of
-    ParseOk firstVal firstText -> parseMap (\secondVal -> (firstVal, secondVal)) second firstText
-    ParseErr -> ParseErr
-
-parseOr :: Parser a -> Parser a -> Parser a
-parseOr next first text = case first text of
-    ParseOk a rest -> ParseOk a rest
-    ParseErr -> next text
-
-parseMany :: Parser a -> Parser [a]
-parseMany p text = case p text of
-    ParseOk first restText -> parseMap (\rest -> first:rest) (parseMany p) restText
-    ParseErr -> ParseOk [] text
+instance Alternative Parser where
+    empty = Parser $ \_ -> ParseErr
+    pl <|> pr = Parser $ \text -> case runParser pl text of
+        ParseOk val rest-> ParseOk val rest
+        ParseErr -> runParser pr text
 
 parseEof :: Parser ()
-parseEof text = case text of
+parseEof =  Parser $ \text -> case text of
     "" -> ParseOk () ""
     _ -> ParseErr
 
 parseSpaces :: Parser ()
-parseSpaces text = ParseOk () (dropWhile isSpace text)
+parseSpaces = Parser $ \text -> ParseOk () (dropWhile isSpace text)
 
 parseChar :: (Char -> Bool) -> Parser Char
-parseChar f text = case text of
+parseChar f = Parser $ \text -> case text of
     "" -> ParseErr
-    c:rest
-        | f c -> ParseOk c rest
-        | otherwise -> ParseErr
+    (c:rest) -> if (f c) then ParseOk c rest else ParseErr
 
 parseMatch :: String -> Parser String
-parseMatch match@(firstMatch:restMatch) (firstChar:restChars)
-    | firstChar == firstMatch = parseMap (\_ -> match) (parseMatch restMatch) restChars
-    | otherwise = ParseErr
-parseMatch "" rest = ParseOk "" rest
-parseMatch _ "" = ParseErr
+parseMatch match = Parser $ \text -> case stripPrefix match text of
+    Just rest -> ParseOk match rest
+    Nothing -> ParseErr
+
+parse :: String -> Maybe [Ast]
+parse text = case runParser (many parseExpr
+                          <* parseSpaces
+                          <* parseEof) text of
+    ParseOk asts _ -> Just asts
+    ParseErr -> Nothing
+
+parseExpr :: Parser Ast
+parseExpr = parseFunction <|> parseLiteral <|> parseName
+
+parseWord :: Parser String
+parseWord = parseSpaces *> (some $ parseChar $ \c -> not (isSpace c) && c /= '(' && c /= ')')
+
+parseFunction :: Parser Ast
+parseFunction = parseSpaces
+      *> (parseMatch "(")
+      *> (parseDefvar
+         <|> parseAdd
+         <|> parseSub
+         <|> parseMul
+         <|> parseDiv)
+      <* parseSpaces
+      <* (parseMatch ")")
+
+parseDefvar :: Parser Ast
+parseDefvar = fmap (uncurry AstDefvar) $ parseSpaces *> (parseMatch "defvar") *> ((,) <$> parseWord <*> parseExpr)
+
+parseAdd :: Parser Ast
+parseAdd = fmap AstAdd $ parseSpaces *> (parseMatch "+") *> (many parseExpr)
+
+parseSub :: Parser Ast
+parseSub = fmap AstSub $ parseSpaces *> (parseMatch "-") *> (many parseExpr)
+
+parseMul :: Parser Ast
+parseMul = fmap AstMul $ parseSpaces *> (parseMatch "*") *> (many parseExpr)
+
+parseDiv :: Parser Ast
+parseDiv = fmap AstDiv $ parseSpaces *> (parseMatch "/") *> (many parseExpr)
+
+parseLiteral :: Parser Ast
+parseLiteral = fmap AstLiteral (parseWord >>= maybe empty pure . readMaybe)
+
+parseName :: Parser Ast
+parseName = parseWord >>= maybe empty pure . (\name -> if name == "" then Nothing else Just (AstName name))
