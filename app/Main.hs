@@ -1,5 +1,8 @@
 module Main (main) where
 
+import Data.Text (Text)
+import qualified Data.Text as T
+
 import qualified MiniLisp
 
 import System.Console.Haskeline
@@ -15,7 +18,7 @@ import System.Console.Haskeline
     )
 
 main :: IO ()
-main = runInputT settings $ withInterrupt (loop MiniLisp.contextNew)
+main = runInputT settings $ withInterrupt (loop MiniLisp.ctxtNew)
   where
     settings = defaultSettings { historyFile = Just ".minilisp_history" }
 
@@ -28,14 +31,14 @@ loop context = handleInterrupt (outputStrLn "" >> loop context) $ do
             [] -> loop context
             (":help":_) -> outputStr helpText >> loop context
             (":quit":_) -> pure ()
-            (":clear":_) -> loop MiniLisp.contextNew
-            _ -> case MiniLisp.interpret context line of
-                Just (newContext, value) -> do
+            (":clear":_) -> loop MiniLisp.ctxtNew
+            _ -> case MiniLisp.interpret context (T.pack line) of
+                Left msg -> do
+                    outputStrLn (T.unpack msg)
+                    loop context
+                Right (newContext, value) -> do
                     outputStrLn (show value)
                     loop newContext
-                Nothing -> do
-                    outputStrLn "Could not parse input"
-                    loop context
 
 helpText :: String
 helpText = unlines

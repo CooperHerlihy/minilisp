@@ -70,6 +70,7 @@ library
     build-depends:
         base ^>=4.20.2.0,
         containers ^>=0.8.1,
+        text ^>=2.1.2,
         unordered-containers ^>=0.2.21.0
 
     -- Directories containing source files.
@@ -95,6 +96,7 @@ executable minilisp
     build-depends:
         base ^>=4.20.2.0,
         haskeline ^>=0.8.2,
+        text ^>=2.1.2,
         unordered-containers ^>=0.2.21.0,
         minilisp
 
@@ -130,5 +132,6 @@ test-suite minilisp-test
     build-depends:
         base ^>=4.20.2.0,
         hspec ^>=2.11.18,
+        text ^>=2.1.2,
         unordered-containers ^>=0.2.21.0,
         minilisp

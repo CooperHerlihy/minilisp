@@ -1,98 +1,156 @@
+{-# LANGUAGE OverloadedStrings #-}
+
 module MiniLisp.Parse (Ast(..), parse) where
 
-import Control.Applicative
-import Data.Char (isSpace)
-import Text.Read (readMaybe)
+import Data.Text (Text)
+import qualified Data.Text as T
+import qualified Data.Text.Read as TR
 
 data Ast =
-    AstDefvar String Ast |
+    AstDefvar Text Ast |
     AstAdd [Ast] |
     AstSub [Ast] |
     AstMul [Ast] |
     AstDiv [Ast] |
     AstLiteral Double |
-    AstName String
+    AstIdentifier Text
     deriving (Eq, Show)
 
-data ParseResult a = ParseErr | ParseOk a String
+data ParseResult a = ParseErr Text | ParseOk a Text
 
-newtype Parser a = Parser { runParser :: String -> ParseResult a }
+type Parser a = (Text -> ParseResult a )
 
-instance Functor Parser where
-    fmap f = (>>= pure . f)
-
-instance Applicative Parser where
-    pure val = Parser $ \text -> ParseOk val text
-    pf <*> pval = pf >>= (<$> pval)
-
-instance Monad Parser where
-    p >>= f = Parser $ \text -> case runParser p text of
-        ParseOk val rest -> runParser (f val) rest
-        ParseErr -> ParseErr
-
-instance Alternative Parser where
-    empty = Parser $ \_ -> ParseErr
-    pl <|> pr = Parser $ \text -> case runParser pl text of
-        ParseOk val rest-> ParseOk val rest
-        ParseErr -> runParser pr text
-
-parseEof :: Parser ()
-parseEof =  Parser $ \text -> case text of
-    "" -> ParseOk () ""
-    _ -> ParseErr
-
-parseChar :: (Char -> Bool) -> Parser Char
-parseChar f = Parser $ \text -> case text of
-    (c:rest) -> if (f c) then ParseOk c rest else ParseErr
-    "" -> ParseErr
-
-parseSpaces :: Parser String
-parseSpaces = many (parseChar isSpace)
-
-parseMatch :: String -> Parser String
-parseMatch = traverse (parseChar . (==))
-
-parseWord :: Parser String
-parseWord = parseSpaces *> (some $ parseChar $ \c -> not (isSpace c) && c /= '(' && c /= ')')
-
-parse :: String -> Maybe [Ast]
-parse text = case runParser (many parseExpr
-                         <* parseSpaces
-                         <* parseEof) text of
-    ParseOk asts _ -> Just asts
-    ParseErr -> Nothing
+parse :: Text -> Either Text [Ast]
+parse text = case p text of
+    ParseErr msg -> Left msg
+    ParseOk asts _ -> Right asts
+    where
+    p = parseExpect parseEof (parseSome parseExpr)
 
 parseExpr :: Parser Ast
-parseExpr = parseFunction <|> parseLiteral <|> parseName
+parseExpr = parseChoice [(parseConst parseFunction parseExprBegin),
+                         (parseMap AstLiteral parseLiteral),
+                         (parseMap AstIdentifier parseIdentifier)]
 
 parseFunction :: Parser Ast
-parseFunction = parseSpaces
-      *> parseMatch "("
-      *> (parseDefvar
-         <|> parseAdd
-         <|> parseSub
-         <|> parseMul
-         <|> parseDiv)
-      <* parseSpaces
-      <* parseMatch ")"
+parseFunction = parseExpect parseExprEnd $ parseAndThen (\identifier -> case identifier of
+        "defvar" -> parseApply (parseMap AstDefvar parseIdentifier) parseExpr
+        "+" -> parseMap (AstAdd) (parseMany parseExpr)
+        "-" -> parseMap (AstSub) (parseMany parseExpr)
+        "*" -> parseMap (AstMul) (parseMany parseExpr)
+        "/" -> parseMap (AstDiv) (parseMany parseExpr)
+        other -> \_ -> ParseErr $ "Undefined function \"" <> other <> "\"\n"
+    ) parseIdentifier
 
-parseDefvar :: Parser Ast
-parseDefvar = parseSpaces *> parseMatch "defvar" *> fmap AstDefvar parseWord <*> parseExpr
+parseExprBegin :: Parser Char
+parseExprBegin = parseConst (parseChar '(') parseRemoveWhitespace
 
-parseAdd :: Parser Ast
-parseAdd = parseSpaces *> parseMatch "+" *> fmap AstAdd (many parseExpr)
+parseExprEnd :: Parser Char
+parseExprEnd = parseConst (parseChar ')') parseRemoveWhitespace
 
-parseSub :: Parser Ast
-parseSub = parseSpaces *> parseMatch "-" *> fmap AstSub (many parseExpr)
+parseLiteral :: Parser Double
+parseLiteral = parseConst (parseAndThen (readLiteral) parseIdentifier) parseRemoveWhitespace
+    where
+    readLiteral identifier = \text -> case TR.double identifier of
+        Left msg -> ParseErr (T.pack msg)
+        Right (val, leftover)
+            | T.null leftover -> ParseOk val text
+            | otherwise -> ParseErr ("Floating point literal \" contains")
 
-parseMul :: Parser Ast
-parseMul = parseSpaces *> parseMatch "*" *> fmap AstMul (many parseExpr)
+parseIdentifier :: Parser Text
+parseIdentifier = parseConst (parseWhile isIdentifierLegalChar) parseRemoveWhitespace
 
-parseDiv :: Parser Ast
-parseDiv = parseSpaces *> parseMatch "/" *> fmap AstDiv (many parseExpr)
+isIdentifierLegalChar :: Char -> Bool
+isIdentifierLegalChar ' ' = False
+isIdentifierLegalChar '\n' = False
+isIdentifierLegalChar '\t' = False
+isIdentifierLegalChar '\r' = False
+isIdentifierLegalChar '\v' = False
+isIdentifierLegalChar '\f' = False
+isIdentifierLegalChar '(' = False
+isIdentifierLegalChar ')' = False
+isIdentifierLegalChar _ = True
 
-parseLiteral :: Parser Ast
-parseLiteral = fmap AstLiteral (parseWord >>= maybe empty pure . readMaybe)
+parseEof :: Parser ()
+parseEof = parseConst parseEmpty parseRemoveWhitespace
 
-parseName :: Parser Ast
-parseName = fmap AstName parseWord
+parseRemoveWhitespace :: Parser ()
+parseRemoveWhitespace text = ParseOk () $ T.dropWhile isWhitespaceChar text
+
+isWhitespaceChar :: Char -> Bool
+isWhitespaceChar ' ' = True
+isWhitespaceChar '\n' = True
+isWhitespaceChar '\t' = True
+isWhitespaceChar '\r' = True
+isWhitespaceChar '\v' = True
+isWhitespaceChar '\f' = True
+isWhitespaceChar _ = False
+
+parseString :: Text -> Parser Text
+parseString str text = case T.stripPrefix str text of
+    Just rest -> ParseOk str rest
+    Nothing -> ParseErr ("Expected string \"" <> str <> "\", found \"" <> (T.takeWhile (/= '\n') text) <> "\"\n")
+
+parseChar :: Char -> Parser Char
+parseChar c text = case T.uncons text of
+    Nothing -> ParseErr "Expected char, found empty string\n"
+    Just (first, rest) -> if first == c
+        then ParseOk c rest
+        else ParseErr ("Expected character \"" <> T.singleton c <> "\", found \"" <> T.singleton first <> "\"\n")
+
+parseEmpty :: Parser ()
+parseEmpty text = if T.null text
+    then ParseOk() ""
+    else ParseErr ("Expected empty string, found: \"" <> (T.takeWhile (/= '\n') text) <> "\"\n")
+
+parseIf :: (Char -> Bool) -> Parser Char
+parseIf f text = case T.uncons text of
+    Nothing -> ParseErr "Expected char, found empty string\n"
+    Just (c, rest) -> if f c
+        then ParseOk c rest
+        else ParseErr ("Expected character to satisfy constraint, found \"" <> T.singleton c <> "\"\n")
+
+parseWhile :: (Char -> Bool) -> Parser Text
+parseWhile f text = case T.span f text of
+    ("", _) -> ParseErr "Expected characters to satisfy constraint, none did\n"
+    (val, rest) -> ParseOk val rest
+
+parseChoice :: [Parser a] -> Parser a
+parseChoice [] = \_ -> ParseErr "No choice could be satisfied"
+parseChoice (first:rest) = parseOr (parseChoice rest) first
+
+parseDefault :: a -> Parser a -> Parser a
+parseDefault def = parseOr $ \text -> ParseOk def text
+
+parseOr :: Parser a -> Parser a -> Parser a
+parseOr palt pfirst text = case pfirst text of
+    ParseErr _ -> palt text
+    ParseOk ok rest -> ParseOk ok rest
+
+parseMany :: Parser a -> Parser [a]
+parseMany p = parseDefault [] (parseSome p)
+
+parseSome :: Parser a -> Parser [a]
+parseSome p = parseAndThen (\val -> parseMap (val:) (parseMany p)) p
+
+parseExpect :: Parser a -> Parser b -> Parser b
+parseExpect p = parseAndThen (\val -> parseMap (const val) p)
+
+parseConst :: Parser a -> Parser b -> Parser a
+parseConst p = parseAndThen (const p)
+
+parseMap :: (a -> b) -> Parser a -> Parser b
+parseMap f = parseAndThen (ParseOk . f)
+
+parseApply :: Parser (a -> b) -> Parser a -> Parser b
+parseApply pf pa = parseAndThen (\f -> parseMap f pa) pf
+
+parseAndThen :: (a -> Parser b) -> Parser a -> Parser b
+parseAndThen f pa text = case pa text of
+    ParseErr msg -> ParseErr msg
+    ParseOk a rest -> f a rest
+
+parseErr :: Text -> Parser a -> Parser a
+parseErr nextMsg p text = case p text of
+    ParseErr firstMsg -> ParseErr (nextMsg <> firstMsg)
+    ParseOk val rest -> ParseOk val rest

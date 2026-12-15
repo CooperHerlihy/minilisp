@@ -1,104 +1,93 @@
+{-# LANGUAGE OverloadedStrings #-}
+
 module MiniLisp.Interpret
     ( Context
-    , contextNew
-    , contextAdd
-    , contextGet
+    , ctxtNew
+    , ctxtAddVar
+    , ctxtGetVar
     , execute
-    , executeSeq
     , interpret
     ) where
 
+import Data.Text (Text)
+import qualified Data.Text as T
 import qualified Data.HashMap.Strict as HashMap
 
 import MiniLisp.Parse
 
-data Context = Context (HashMap.HashMap String Double)
+newtype Context = Context { ctxtVars :: (HashMap.HashMap Text Double) }
 
-contextNew :: Context
-contextNew = Context HashMap.empty
+ctxtNew :: Context
+ctxtNew = Context HashMap.empty
 
-contextAdd :: String -> Double -> Context -> Context
-contextAdd name value (Context hashMap) = Context (HashMap.insert name value hashMap)
+ctxtAddVar :: Text -> Double -> Context -> Context
+ctxtAddVar name value = Context . (HashMap.insert name value) . ctxtVars
 
-contextGet :: String -> Context -> Maybe Double
-contextGet name (Context valueMap) = HashMap.lookup name valueMap
+ctxtGetVar :: Text -> Context -> Maybe Double
+ctxtGetVar name = (HashMap.lookup name) . ctxtVars
 
-execute :: Context -> Ast -> Maybe (Context, Double)
+execute :: Context -> Ast -> Either Text (Context, Double)
+execute ctxt ast = case run ast ctxt of
+    RunErr msg -> Left msg
+    RunOk val newCtxt -> Right (newCtxt, val)
 
-execute context (AstDefvar name valueAst) = do
-    (newContext, value) <- execute context valueAst
-    Just (contextAdd name value newContext, value)
+interpret :: Context -> Text -> Either Text (Context, Double)
+interpret ctxt text = case parse text of
+    Left msg -> Left msg
+    Right asts -> case runSequence run asts ctxt of
+        RunErr msg -> Left msg
+        RunOk val newCtxt -> Right (newCtxt, val)
 
-execute context (AstAdd []) = do
-    Just (context, 0)
-execute context (AstAdd (onlyArg:[])) = do
-    (newContext, val) <- execute context onlyArg
-    Just (newContext, val)
-execute context (AstAdd (firstArg:secondArg:[])) = do
-    (firstContext, firstVal) <- execute context firstArg
-    (secondContext, secondVal) <- execute firstContext secondArg
-    Just (secondContext, firstVal + secondVal)
-execute context (AstAdd (firstArg:secondArg:restArgs)) = do
-    (firstContext, firstVal) <- execute context firstArg
-    (secondContext, secondVal) <- execute firstContext secondArg
-    execute secondContext (AstAdd ((AstLiteral (firstVal + secondVal)):restArgs))
+data RunResult a = RunErr Text | RunOk a Context
 
-execute context (AstSub []) = do
-    Just (context, 0)
-execute context (AstSub (onlyArg:[])) = do
-    (newContext, val) <- execute context onlyArg
-    Just (newContext, val)
-execute context (AstSub (firstArg:secondArg:[])) = do
-    (firstContext, firstVal) <- execute context firstArg
-    (secondContext, secondVal) <- execute firstContext secondArg
-    Just (secondContext, firstVal - secondVal)
-execute context (AstSub (firstArg:secondArg:restArgs)) = do
-    (firstContext, firstVal) <- execute context firstArg
-    (secondContext, secondVal) <- execute firstContext secondArg
-    execute secondContext (AstSub ((AstLiteral (firstVal - secondVal)):restArgs))
+type Runner a = (Context -> RunResult a)
 
-execute context (AstMul []) = do
-    Just (context, 1)
-execute context (AstMul (onlyArg:[])) = do
-    (newContext, val) <- execute context onlyArg
-    Just (newContext, val)
-execute context (AstMul (firstArg:secondArg:[])) = do
-    (firstContext, firstVal) <- execute context firstArg
-    (secondContext, secondVal) <- execute firstContext secondArg
-    Just (secondContext, firstVal * secondVal)
-execute context (AstMul (firstArg:secondArg:restArgs)) = do
-    (firstContext, firstVal) <- execute context firstArg
-    (secondContext, secondVal) <- execute firstContext secondArg
-    execute secondContext (AstMul ((AstLiteral (firstVal * secondVal)):restArgs))
+run :: Ast -> Runner Double
 
-execute context (AstDiv []) = do
-    Just (context, 1)
-execute context (AstDiv (onlyArg:[])) = do
-    (newContext, val) <- execute context onlyArg
-    Just (newContext, val)
-execute context (AstDiv (firstArg:secondArg:[])) = do
-    (firstContext, firstVal) <- execute context firstArg
-    (secondContext, secondVal) <- execute firstContext secondArg
-    Just (secondContext, firstVal / secondVal)
-execute context (AstDiv (firstArg:secondArg:restArgs)) = do
-    (firstContext, firstVal) <- execute context firstArg
-    (secondContext, secondVal) <- execute firstContext secondArg
-    execute secondContext (AstDiv ((AstLiteral (firstVal / secondVal)):restArgs))
+run (AstDefvar identifier ast) = runAndThen (\val newCtxt -> RunOk val (ctxtAddVar identifier val newCtxt)) (run ast)
 
-execute context (AstName name) = do
-    value <- contextGet name context
-    Just (context, value)
+run (AstAdd []) = RunOk 0.0
+run (AstAdd args) = runTransform (foldl1 (+)) (runMap (\arg -> run arg) args)
+run (AstSub []) = RunOk 0.0
+run (AstSub args) = runTransform (foldl1 (-)) (runMap (\arg -> run arg) args)
+run (AstMul []) = RunOk 1.0
+run (AstMul args) = runTransform (foldl1 (*)) (runMap (\arg -> run arg) args)
+run (AstDiv []) = RunOk 1.0
+run (AstDiv args) = runTransform (foldl1 (/)) (runMap (\arg -> run arg) args)
 
-execute context (AstLiteral value) = Just (context, value)
+run (AstLiteral val) = RunOk val
 
-executeSeq :: Context -> [Ast] -> Maybe (Context, Double)
-executeSeq _ [] = Nothing
-executeSeq context (final:[]) = execute context final
-executeSeq context (first:rest) = do
-    (newContext, _) <- execute context first
-    executeSeq newContext rest
+run (AstIdentifier identifier) = \ctxt -> case ctxtGetVar identifier ctxt of
+    Nothing -> RunErr $ "Unknown identifier \"" <> identifier <> "\"\n"
+    Just val -> RunOk val ctxt
 
-interpret :: Context -> String -> Maybe (Context, Double)
-interpret context text = do
-    ast <- parse text
-    executeSeq context ast
+runMany :: Runner a -> Runner [a]
+runMany r = runDefault [] (runSome r)
+
+runSome :: Runner a -> Runner [a]
+runSome r = runAndThen (\val -> runTransform (val:) (runMany r)) r
+
+runDefault :: a -> Runner a -> Runner a
+runDefault def r ctxt = case r ctxt of
+    RunErr _ -> RunOk def ctxt
+    RunOk val newCtxt -> RunOk val newCtxt
+
+runSequence :: (a -> Runner b) -> [a] -> Runner b
+runSequence _ [] = \_ -> RunErr "Nothing to sequence\n"
+runSequence f (a:[]) = (f a)
+runSequence f (a:rest) = runConst (runSequence f rest) (f a)
+
+runConst :: Runner b -> Runner a -> Runner b
+runConst r = runAndThen $ const r
+
+runMap :: (a -> Runner b) -> [a] -> Runner [b]
+runMap _ [] = RunOk []
+runMap f (a:as) = runAndThen (\val -> runTransform (val:) (runMap f as)) (f a)
+
+runTransform :: (a -> b) -> Runner a -> Runner b
+runTransform f = runAndThen (RunOk . f)
+
+runAndThen :: (a -> Runner b) -> Runner a -> Runner b
+runAndThen f r ctxt = case r ctxt of
+    RunErr msg -> RunErr msg
+    RunOk output newCtxt -> (f output) newCtxt
