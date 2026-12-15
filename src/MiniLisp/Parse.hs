@@ -6,14 +6,14 @@ import Data.Text (Text)
 import qualified Data.Text as T
 import qualified Data.Text.Read as TR
 
-data Ast =
-    AstDefvar Text Ast |
-    AstAdd [Ast] |
-    AstSub [Ast] |
-    AstMul [Ast] |
-    AstDiv [Ast] |
-    AstLiteral Double |
-    AstIdentifier Text
+data Ast
+    = AstLiteral Double
+    | AstIdentifier Text
+    | AstDefvar Text Ast
+    | AstAdd [Ast]
+    | AstSub [Ast]
+    | AstMul [Ast]
+    | AstDiv [Ast]
     deriving (Eq, Show)
 
 data ParseResult a = ParseErr Text | ParseOk a Text
@@ -28,12 +28,24 @@ parse text = case p text of
     p = parseExpect parseEof (parseSome parseExpr)
 
 parseExpr :: Parser Ast
-parseExpr = parseChoice [(parseConst parseFunction parseExprBegin),
-                         (parseMap AstLiteral parseLiteral),
-                         (parseMap AstIdentifier parseIdentifier)]
+parseExpr = parseChoice [(parseMap AstLiteral parseLiteral),
+                         (parseMap AstIdentifier parseIdentifier),
+                         (parseExpect parseExprEnd $ parseConst parseFunction parseExprBegin)]
+
+parseLiteral :: Parser Double
+parseLiteral = parseConst (parseAndThen (\literal -> case TR.double literal of
+        Left msg -> \_ -> ParseErr (T.pack msg)
+        Right (val, leftover)
+            | T.null leftover -> ParseOk val
+            | otherwise -> \_ -> ParseErr ("Floating point literal \"" <> literal <> "\" contains extra characters\n"))
+        (parseWhile isLiteralLegalChar)
+    ) parseRemoveWhitespace
+
+parseIdentifier :: Parser Text
+parseIdentifier = parseConst (parseAndThen (\c -> parseMap (T.cons c) (parseWhile isIdentifierLegalChar)) (parseIf isIdentifierLegalFirstChar)) parseRemoveWhitespace
 
 parseFunction :: Parser Ast
-parseFunction = parseExpect parseExprEnd $ parseAndThen (\identifier -> case identifier of
+parseFunction = parseAndThen (\identifier -> case identifier of
         "defvar" -> parseApply (parseMap AstDefvar parseIdentifier) parseExpr
         "+" -> parseMap (AstAdd) (parseMany parseExpr)
         "-" -> parseMap (AstSub) (parseMany parseExpr)
@@ -48,34 +60,11 @@ parseExprBegin = parseConst (parseChar '(') parseRemoveWhitespace
 parseExprEnd :: Parser Char
 parseExprEnd = parseConst (parseChar ')') parseRemoveWhitespace
 
-parseLiteral :: Parser Double
-parseLiteral = parseConst (parseAndThen (readLiteral) parseIdentifier) parseRemoveWhitespace
-    where
-    readLiteral identifier = \text -> case TR.double identifier of
-        Left msg -> ParseErr (T.pack msg)
-        Right (val, leftover)
-            | T.null leftover -> ParseOk val text
-            | otherwise -> ParseErr ("Floating point literal \" contains")
-
-parseIdentifier :: Parser Text
-parseIdentifier = parseConst (parseWhile isIdentifierLegalChar) parseRemoveWhitespace
-
-isIdentifierLegalChar :: Char -> Bool
-isIdentifierLegalChar ' ' = False
-isIdentifierLegalChar '\n' = False
-isIdentifierLegalChar '\t' = False
-isIdentifierLegalChar '\r' = False
-isIdentifierLegalChar '\v' = False
-isIdentifierLegalChar '\f' = False
-isIdentifierLegalChar '(' = False
-isIdentifierLegalChar ')' = False
-isIdentifierLegalChar _ = True
-
 parseEof :: Parser ()
 parseEof = parseConst parseEmpty parseRemoveWhitespace
 
 parseRemoveWhitespace :: Parser ()
-parseRemoveWhitespace text = ParseOk () $ T.dropWhile isWhitespaceChar text
+parseRemoveWhitespace = ParseOk () . (T.dropWhile isWhitespaceChar)
 
 isWhitespaceChar :: Char -> Bool
 isWhitespaceChar ' ' = True
@@ -85,6 +74,41 @@ isWhitespaceChar '\r' = True
 isWhitespaceChar '\v' = True
 isWhitespaceChar '\f' = True
 isWhitespaceChar _ = False
+
+isLiteralLegalChar :: Char -> Bool
+isLiteralLegalChar '0' = True
+isLiteralLegalChar '1' = True
+isLiteralLegalChar '2' = True
+isLiteralLegalChar '3' = True
+isLiteralLegalChar '4' = True
+isLiteralLegalChar '5' = True
+isLiteralLegalChar '6' = True
+isLiteralLegalChar '7' = True
+isLiteralLegalChar '8' = True
+isLiteralLegalChar '9' = True
+isLiteralLegalChar '.' = True
+isLiteralLegalChar '+' = True
+isLiteralLegalChar '-' = True
+isLiteralLegalChar 'e' = True
+isLiteralLegalChar _ = False
+
+isIdentifierLegalChar :: Char -> Bool
+isIdentifierLegalChar '(' = False
+isIdentifierLegalChar ')' = False
+isIdentifierLegalChar other = not (isWhitespaceChar other)
+
+isIdentifierLegalFirstChar :: Char -> Bool
+isIdentifierLegalFirstChar '0' = False
+isIdentifierLegalFirstChar '1' = False
+isIdentifierLegalFirstChar '2' = False
+isIdentifierLegalFirstChar '3' = False
+isIdentifierLegalFirstChar '4' = False
+isIdentifierLegalFirstChar '5' = False
+isIdentifierLegalFirstChar '6' = False
+isIdentifierLegalFirstChar '7' = False
+isIdentifierLegalFirstChar '8' = False
+isIdentifierLegalFirstChar '9' = False
+isIdentifierLegalFirstChar other = isIdentifierLegalChar other
 
 parseString :: Text -> Parser Text
 parseString str text = case T.stripPrefix str text of
@@ -112,7 +136,6 @@ parseIf f text = case T.uncons text of
 
 parseWhile :: (Char -> Bool) -> Parser Text
 parseWhile f text = case T.span f text of
-    ("", _) -> ParseErr "Expected characters to satisfy constraint, none did\n"
     (val, rest) -> ParseOk val rest
 
 parseChoice :: [Parser a] -> Parser a
